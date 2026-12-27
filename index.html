@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>POCKET WORLDS</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#101820;color:white;font-family:Arial,sans-serif}
+canvas{display:block}
+#hud{position:fixed;top:12px;left:12px;z-index:5;display:flex;gap:8px;flex-wrap:wrap;max-width:90%}
+.stat,.panel,.button{background:#101b27ef;border:1px solid #ffffff25;border-radius:12px;padding:10px;color:white}
+#menu{position:fixed;right:12px;top:12px;z-index:6;display:flex;flex-direction:column;gap:7px;width:155px}
+button{cursor:pointer;border:1px solid #ffffff30;border-radius:9px;padding:10px;background:#263e53;color:white;font-weight:bold}
+button:hover{background:#42627e}
+#panel{position:fixed;left:12px;bottom:12px;width:min(380px,calc(100% - 24px));max-height:55vh;overflow:auto;z-index:8;display:none}
+#panel h2{margin-top:0}
+#panel p{line-height:1.45}
+#panel input,#panel select{width:100%;padding:9px;margin:5px 0;background:#182b3c;color:white;border:1px solid #ffffff40;border-radius:7px}
+#panel button{margin:4px 2px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#101b27;padding:12px 18px;border-radius:10px;z-index:10;display:none}
+#help{position:fixed;bottom:12px;right:12px;background:#101b27cc;padding:9px;border-radius:9px;font-size:12px;z-index:5}
+#crosshair{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-size:20px;pointer-events:none}
+#mobile{position:fixed;bottom:75px;left:15px;z-index:7;display:none}
+#mobile button{width:55px;height:55px;font-size:18px}
+@media(max-width:700px){#menu{width:125px}#menu button{padding:8px;font-size:11px}#help{display:none}#mobile{display:block}}
+</style>
+</head>
+<body>
+<div id="hud">
+ <div class="stat" id="money">$5,000</div><div class="stat" id="clock">08:00</div>
+ <div class="stat" id="weather">☀️ Clear</div><div class="stat" id="region">Solara Coast</div>
+ <div class="stat" id="level">Level 1</div>
+</div>
+<div id="menu">
+ <button onclick="openPanel('character')">CHARACTER</button>
+ <button onclick="openPanel('map')">WORLD MAP</button>
+ <button onclick="openPanel('business')">BUSINESSES</button>
+ <button onclick="openPanel('jobs')">JOBS &amp; PAYROLL</button>
+ <button onclick="openPanel('property')">PROPERTIES</button>
+ <button onclick="openPanel('vehicle')">VEHICLES</button>
+ <button onclick="openPanel('inventory')">INVENTORY</button>
+ <button onclick="openPanel('arcade')">ARCADE</button>
+ <button onclick="openPanel('leaderboard')">LEADERBOARD</button>
+ <button onclick="openPanel('settings')">SETTINGS</button>
+</div>
+<div id="panel" class="panel"></div><div id="toast"></div><div id="crosshair">+</div>
+<div id="help">WASD: Move · Mouse: Look · E: Interact · Shift: Run</div>
+<div id="mobile">
+ <button onpointerdown="keys.w=true" onpointerup="keys.w=false">▲</button><br>
+ <button onpointerdown="keys.a=true" onpointerup="keys.a=false">◀</button>
+ <button onpointerdown="keys.s=true" onpointerup="keys.s=false">▼</button>
+ <button onpointerdown="keys.d=true" onpointerup="keys.d=false">▶</button>
+</div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from "three";
+
+const SAVE_KEY="POCKET_WORLDS_SAVE_V1";
+const defaultState={
+ player:{name:"Player",money:5000,level:1,x:0,z:0,skin:"#d9a078",hair:"#38251c",outfit:"#416b9c"},
+ clock:8,day:1,weather:"Clear",region:"Solara Coast",
+ inventory:{bread:0,flowers:0,wood:5,stone:3,fish:0},
+ businesses:[],employees:[],properties:[],vehicles:[],jobs:[],ledger:[],
+ experience:0,arcadeWins:0,selectedVehicle:null,settings:{firstPerson:false}
+};
+function loadState(){
+ try{
+  const s=JSON.parse(localStorage.getItem(SAVE_KEY));
+  return s?{...structuredClone(defaultState),...s}:structuredClone(defaultState);
+ }catch{return structuredClone(defaultState)}
+}
+let state=loadState();
+function save(){localStorage.setItem(SAVE_KEY,JSON.stringify(state));updateHUD()}
+function notify(msg){
+ const t=document.getElementById("toast");t.textContent=msg;t.style.display="block";
+ clearTimeout(notify.timer);notify.timer=setTimeout(()=>t.style.display="none",2500);
+}
+function money(n){return "$"+Math.floor(n).toLocaleString()}
+function earn(amount,reason){
+ state.player.money+=amount;state.ledger.unshift({day:state.day,amount,reason});
+ state.experience+=Math.max(1,Math.floor(amount/100));
+ if(state.experience>=state.player.level*100){state.experience=0;state.player.level++;notify("LEVEL UP! Level "+state.player.level)}
+ save();
+}
+function spend(amount,reason){
+ if(state.player.money<amount){notify("Not enough money.");return false}
+ state.player.money-=amount;state.ledger.unshift({day:state.day,amount:-amount,reason});save();return true;
+}
+function updateHUD(){
+ document.getElementById("money").textContent=money(state.player.money);
+ document.getElementById("clock").textContent=String(Math.floor(state.clock)).padStart(2,"0")+":"+String(Math.floor((state.clock%1)*60)).padStart(2,"0");
+ document.getElementById("weather").textContent=({Clear:"☀️ Clear",Rain:"🌧️ Rain",Storm:"⛈️ Storm",Snow:"❄️ Snow"})[state.weather];
+ document.getElementById("region").textContent=state.region;
+ document.getElementById("level").textContent="Level "+state.player.level;
+}
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color("#8bc8e8");scene.fog=new THREE.Fog("#8bc8e8",50,190);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,500);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xcceaff,0x59634d,2));
+const sun=new THREE.DirectionalLight(0xffedcf,3);
+sun.position.set(35,60,20);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);scene.add(sun);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.MeshStandardMaterial({color:"#6b9d65",roughness:1}));
+ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+const ocean=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.MeshStandardMaterial({color:"#368cae",roughness:.3,metalness:.1}));
+ocean.rotation.x=-Math.PI/2;ocean.position.y=-.35;scene.add(ocean);
+const world=new THREE.Group();scene.add(world);
+const interactables=[],npcs=[],obstacles=[];
+function box(parent,x,y,z,w,h,d,color,options={}){
+ const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:options.roughness??.8}));
+ mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
+}
+function building(name,x,z,w,h,d,color,kind="building"){
+ const g=new THREE.Group();g.position.set(x,0,z);world.add(g);box(g,0,h/2,0,w,h,d,color);
+ box(g,0,h+.15,0,w+.4,.3,d+.4,"#303c4b");
+ for(let y=2;y<h-1;y+=2.5)for(let xx=-w/2+1;xx<w/2;xx+=2){
+  box(g,xx,y,d/2+.02,.8,1.2,.08,"#b9e5f0");box(g,xx,y,-d/2-.02,.8,1.2,.08,"#b9e5f0");
+ }
+ box(g,0,1,d/2+.08,2,2,.15,"#4b3023");obstacles.push({x,z,w,d});interactables.push({name,x,z,kind});
+}
+function tree(x,z){
+ const g=new THREE.Group();g.position.set(x,0,z);world.add(g);
+ const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.25,.4,2.5,8),new THREE.MeshStandardMaterial({color:"#755035"}));
+ trunk.position.y=1.25;trunk.castShadow=true;g.add(trunk);
+ const leaves=new THREE.Mesh(new THREE.SphereGeometry(1.8,9,8),new THREE.MeshStandardMaterial({color:"#397c45"}));
+ leaves.position.y=3.2;leaves.castShadow=true;g.add(leaves);
+}
+function createTown(){
+ const roadMat=new THREE.MeshStandardMaterial({color:"#454a4e"});
+ const road=new THREE.Mesh(new THREE.PlaneGeometry(15,250),roadMat);road.rotation.x=-Math.PI/2;road.position.y=.015;world.add(road);
+ const cross=new THREE.Mesh(new THREE.PlaneGeometry(250,13),roadMat);cross.rotation.x=-Math.PI/2;cross.position.y=.02;world.add(cross);
+ for(let i=-110;i<110;i+=9){box(world,0,.04,i,.25,.03,4,"#f5e7a0");box(world,i,.045,0,4,.03,.25,"#f5e7a0")}
+ building("BAKERY",13,12,12,8,10,"#d6a16c","bakery");
+ building("FLOWER SHOP",-14,12,11,7,10,"#d88da9","flower");
+ building("CITY HALL",13,-17,16,14,13,"#b5b9c4","government");
+ building("CAFE",-14,-17,12,8,11,"#96775e","cafe");
+ building("HOTEL",34,0,14,22,15,"#9bafc9","hotel");
+ building("FACTORY",-37,0,19,12,18,"#8c969e","factory");
+ building("ARCADE",0,34,18,9,14,"#7557a9","arcade");
+ building("HOUSE",35,28,12,7,11,"#d8c9a7","house");
+ building("MARKET",-34,30,14,8,12,"#8ab6a0","market");
+ building("GARAGE",35,-30,14,7,12,"#78818b","garage");
+ for(let i=0;i<70;i++){const x=(Math.random()-.5)*180,z=(Math.random()-.5)*180;if(!(Math.abs(x)<48&&Math.abs(z)<48))tree(x,z)}
+ const sand=new THREE.Mesh(new THREE.PlaneGeometry(100,40),new THREE.MeshStandardMaterial({color:"#e7d5a0"}));
+ sand.rotation.x=-Math.PI/2;sand.position.set(0,.025,-115);world.add(sand);
+}
+createTown();
+
+const player=new THREE.Group();scene.add(player);const body=new THREE.Group();player.add(body);
+const skinMat=new THREE.MeshStandardMaterial({color:state.player.skin}),outfitMat=new THREE.MeshStandardMaterial({color:state.player.outfit}),hairMat=new THREE.MeshStandardMaterial({color:state.player.hair});
+const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.48,.85,5,10),outfitMat);torso.position.y=1.35;torso.castShadow=true;body.add(torso);
+const head=new THREE.Mesh(new THREE.SphereGeometry(.38,20,16),skinMat);head.position.y=2.25;head.castShadow=true;body.add(head);
+const hair=new THREE.Mesh(new THREE.SphereGeometry(.405,20,16,0,Math.PI*2,0,Math.PI*.55),hairMat);hair.position.y=2.34;body.add(hair);
+const hairBack=new THREE.Mesh(new THREE.CapsuleGeometry(.16,.65,4,8),hairMat);hairBack.position.set(0,1.95,-.29);hairBack.rotation.x=-.2;body.add(hairBack);
+const armL=box(body,-.63,1.35,0,.2,.8,.2,state.player.skin),armR=box(body,.63,1.35,0,.2,.8,.2,state.player.skin);
+const legL=box(body,-.23,.43,0,.27,.85,.3,"#29364a"),legR=box(body,.23,.43,0,.27,.85,.3,"#29364a");
+player.position.set(state.player.x,0,state.player.z);
+const keys={w:false,a:false,s:false,d:false};let velocity=new THREE.Vector3(),yaw=0,pitch=0,pointerLocked=false;
+renderer.domElement.addEventListener("click",()=>{if(innerWidth>700)renderer.domElement.requestPointerLock?.()});
+document.addEventListener("pointerlockchange",()=>{pointerLocked=document.pointerLockElement===renderer.domElement});
+document.addEventListener("mousemove",e=>{if(!pointerLocked)return;yaw-=e.movementX*.002;pitch=Math.max(-.8,Math.min(.8,pitch-e.movementY*.002))});
+document.addEventListener("keydown",e=>{
+ const k=e.key.toLowerCase();if(k==="w"||k==="arrowup")keys.w=true;if(k==="s"||k==="arrowdown")keys.s=true;
+ if(k==="a"||k==="arrowleft")keys.a=true;if(k==="d"||k==="arrowright")keys.d=true;if(k==="shift")keys.run=true;if(k==="e")interact();
+});
+document.addEventListener("keyup",e=>{
+ const k=e.key.toLowerCase();if(k==="w"||k==="arrowup")keys.w=false;if(k==="s"||k==="arrowdown")keys.s=false;
+ if(k==="a"||k==="arrowleft")keys.a=false;if(k==="d"||k==="arrowright")keys.d=false;if(k==="shift")keys.run=false;
+});
+function collision(x,z){for(const o of obstacles)if(Math.abs(x-o.x)<o.w/2+.5&&Math.abs(z-o.z)<o.d/2+.5)return true;return false}
+
+function createNPC(x,z,name,color){
+ const g=new THREE.Group();g.position.set(x,0,z);world.add(g);
+ const b=new THREE.Mesh(new THREE.CapsuleGeometry(.4,.8,4,8),new THREE.MeshStandardMaterial({color}));b.position.y=1.2;g.add(b);
+ const h=new THREE.Mesh(new THREE.SphereGeometry(.3,12,10),skinMat);h.position.y=2;g.add(h);
+ npcs.push({group:g,name,home:new THREE.Vector3(x,0,z),target:new THREE.Vector3(x,0,z),timer:Math.random()*5});
+}
+createNPC(7,7,"Maya","#d98a77");createNPC(-7,8,"Leo","#6088bc");createNPC(8,-8,"Noah","#8b9e70");
+createNPC(-8,-8,"Amira","#9b72b5");createNPC(25,20,"Shopper","#c58e53");createNPC(-28,20,"Worker","#647f9e");
+function updateNPCs(dt){
+ for(const n of npcs){n.timer-=dt;if(n.timer<=0){n.timer=3+Math.random()*5;n.target.set(n.home.x+(Math.random()-.5)*9,0,n.home.z+(Math.random()-.5)*9)}
+  const d=n.target.clone().sub(n.group.position);if(d.length()>.4)n.group.position.add(d.normalize().multiplyScalar(dt*.8));n.group.lookAt(n.target.x,n.group.position.y,n.target.z)}
+}
+
+const catalogue={
+ bakery:{name:"Bakery",price:1800,stock:"bread",product:"bread",sale:35,cost:10},
+ flower:{name:"Flower Shop",price:1400,stock:"flowers",product:"flowers",sale:28,cost:8},
+ cafe:{name:"Cafe",price:2500,stock:"bread",product:"coffee",sale:48,cost:17},
+ market:{name:"Market",price:3200,stock:"bread",product:"groceries",sale:55,cost:24},
+ factory:{name:"Factory",price:6500,stock:"wood",product:"materials",sale:110,cost:55},
+ hotel:{name:"Hotel",price:9000,stock:null,product:"rooms",sale:180,cost:75}
+};
+function createBusiness(type){
+ const b=catalogue[type];if(!b)return;if(state.businesses.length>=5+state.player.level){notify("Upgrade your level to own more businesses.");return}
+ if(!spend(b.price,"Purchased "+b.name))return;
+ state.businesses.push({id:crypto.randomUUID(),type,name:"My "+b.name,level:1,stock:10,employees:[],revenue:0,expenses:0,open:true});
+ save();notify(b.name+" purchased!");
+}
+function operateBusiness(id){
+ const b=state.businesses.find(x=>x.id===id);if(!b)return;const info=catalogue[b.type];
+ if(!b.open){notify("This business is closed.");return}if(b.stock<=0){notify("Out of stock! Restock first.");return}
+ b.stock--;const gross=info.sale*b.level,expenses=info.cost*b.level,tax=Math.floor(gross*.08),net=gross-expenses-tax;
+ b.revenue+=gross;b.expenses+=expenses+tax;earn(net,b.name+" sales");save();notify("Sale complete: "+money(net)+" profit after expenses and tax.");
+}
+function restockBusiness(id){
+ const b=state.businesses.find(x=>x.id===id);if(!b)return;const amount=10,price=amount*catalogue[b.type].cost;
+ if(!spend(price,"Restocked "+b.name))return;b.stock+=amount;save();notify("Stock delivered.");
+}
+function upgradeBusiness(id){
+ const b=state.businesses.find(x=>x.id===id);if(!b)return;const price=1000*b.level;
+ if(!spend(price,"Business upgrade"))return;b.level++;save();notify("Business upgraded to level "+b.level);
+}
+function applyForJob(businessId,name){
+ if(!state.businesses.some(x=>x.id===businessId))return;
+ if(state.jobs.some(j=>j.businessId===businessId&&j.applicant===name&&j.status==="Pending")){notify("Application already submitted.");return}
+ state.jobs.push({id:crypto.randomUUID(),businessId,applicant:name,wage:18,shiftHours:6,status:"Pending"});save();notify("Application submitted.");
+}
+function hireApplicant(jobId,wage){
+ const job=state.jobs.find(j=>j.id===jobId);if(!job||job.status!=="Pending")return;
+ const b=state.businesses.find(x=>x.id===job.businessId);if(!b)return;job.wage=Math.max(10,Number(wage)||18);job.status="Hired";
+ b.employees.push({name:job.applicant,wage:job.wage,hours:0,totalPaid:0});state.employees.push({name:job.applicant,businessId:b.id,wage:job.wage});save();notify(job.applicant+" hired!");
+}
+function runPayroll(){
+ let total=0;for(const b of state.businesses)for(const e of b.employees){const due=e.wage*6;if(state.player.money>=due){
+  state.player.money-=due;e.totalPaid=(e.totalPaid||0)+due;total+=due;state.ledger.unshift({day:state.day,amount:-due,reason:"Payroll: "+e.name})}}
+ save();notify("Payroll processed: "+money(total));
+}
+function simulateBusinessDay(){
+ let total=0;for(const b of state.businesses){if(!b.open)continue;const info=catalogue[b.type],customers=Math.floor(Math.random()*5)+1,sales=Math.min(customers,b.stock);if(sales<=0)continue;
+  b.stock-=sales;const gross=sales*info.sale*b.level,operating=sales*info.cost*b.level,wages=b.employees.reduce((sum,e)=>sum+e.wage*.5,0),tax=Math.floor(gross*.08),profit=gross-operating-wages-tax;
+  b.revenue+=gross;b.expenses+=operating+wages+tax;total+=profit}
+ if(total>0)earn(total,"Daily business profits");else save();notify("Business day complete. Net profit: "+money(total));
+}
+function advanceDay(){state.day++;state.clock=8;simulateBusinessDay();save()}
+
+const propertyCatalogue=[
+ {name:"Small Apartment",price:3500,kind:"apartment"},{name:"Coastal House",price:12000,kind:"house"},
+ {name:"Luxury Villa",price:35000,kind:"villa"},{name:"Mansion",price:85000,kind:"mansion"},{name:"Private Island",price:250000,kind:"island"}
+];
+function buyProperty(p){
+ if(state.properties.some(x=>x.name===p.name)){notify("You already own this property.");return}
+ if(!spend(p.price,"Purchased "+p.name))return;state.properties.push({...p});save();notify(p.name+" purchased!");
+}
+const vehicleCatalogue=[
+ {name:"Bicycle",price:250,speed:8},{name:"Compact Car",price:2500,speed:18},{name:"SUV",price:6500,speed:22},
+ {name:"Sports Car",price:18000,speed:32},{name:"Supercar",price:65000,speed:42},{name:"Yacht",price:90000,speed:12}
+];
+function buyVehicle(v){
+ if(state.vehicles.some(x=>x.name===v.name)){notify("Already owned.");return}
+ if(!spend(v.price,"Purchased "+v.name))return;state.vehicles.push({...v});save();notify(v.name+" added to your garage.");
+}
+let driving=false,vehicleMesh=null,vehicleSpeed=0;
+function spawnVehicle(v){
+ if(vehicleMesh)scene.remove(vehicleMesh);vehicleMesh=new THREE.Group();
+ const color="#"+Math.floor(Math.random()*0xffffff).toString(16).padStart(6,"0");
+ box(vehicleMesh,0,.8,0,2.2,.8,4,color);box(vehicleMesh,0,1.45,-.2,1.8,.65,2,"#9bc5d5");
+ for(const x of [-1,1])for(const z of [-1.25,1.25]){
+  const wheel=new THREE.Mesh(new THREE.CylinderGeometry(.38,.38,.25,16),new THREE.MeshStandardMaterial({color:"#17191d"}));
+  wheel.rotation.z=Math.PI/2;wheel.position.set(x,.4,z);vehicleMesh.add(wheel)}
+ vehicleMesh.position.copy(player.position);scene.add(vehicleMesh);state.selectedVehicle=v.name;driving=true;notify("Vehicle mode enabled. WASD to drive.");
+}
+function setWeather(){
+ const choices=["Clear","Rain","Storm","Snow"];state.weather=choices[Math.floor(Math.random()*choices.length)];
+ scene.fog.color.set(state.weather==="Rain"?"#71899b":state.weather==="Storm"?"#455366":state.weather==="Snow"?"#c6d4dc":"#8bc8e8");
+ scene.background.copy(scene.fog.color);save();
+}
+function playMemoryGame(){
+ const values=["🍎","🍋","🍇","🍓","🍒","🍉","🍊","🥝"],cards=[...values,...values].sort(()=>Math.random()-.5),p=document.getElementById("panel");
+ let first=null,matched=0,lock=false;p.innerHTML="<h2>Memory Arcade</h2><p>Match all the pairs!</p>";
+ const grid=document.createElement("div");grid.style.display="grid";grid.style.gridTemplateColumns="repeat(4,1fr)";grid.style.gap="6px";p.appendChild(grid);
+ cards.forEach(v=>{
+  const btn=document.createElement("button");btn.textContent="?";btn.style.height="55px";btn.onclick=()=>{
+   if(lock||btn.dataset.done)return;btn.textContent=v;if(first===null){first={v,btn};return}
+   if(first.v===v){btn.dataset.done="1";first.btn.dataset.done="1";matched+=2;first=null;if(matched===16){state.arcadeWins++;earn(250,"Arcade victory");notify("You won the memory game! +$250")}}
+   else{lock=true;const old=first;first=null;setTimeout(()=>{btn.textContent="?";old.btn.textContent="?";lock=false},700)}
+  };grid.appendChild(btn);
+ });
+}
+function nearestInteractable(){
+ let nearest=null,dist=5;for(const item of interactables){const d=Math.hypot(player.position.x-item.x,player.position.z-item.z);if(d<dist){dist=d;nearest=item}}return nearest;
+}
+function interact(){
+ const item=nearestInteractable();if(!item){notify("Nothing nearby to interact with.");return}
+ switch(item.kind){
+  case"bakery":case"flower":case"cafe":case"factory":openPanel("business");break;
+  case"market":openPanel("inventory");break;case"hotel":case"house":openPanel("property");break;
+  case"garage":openPanel("vehicle");break;case"arcade":openPanel("arcade");break;case"government":openPanel("map");break;
+  default:notify("You entered "+item.name+".");
+ }
+}
+
+const panel=document.getElementById("panel");
+function openPanel(name){
+ panel.style.display="block";let html="";
+ if(name==="character")html=`<h2>Character Studio</h2><p>Customise your character.</p>
+  <label>Character name</label><input id="charname" value="${state.player.name}">
+  <label>Skin colour</label><input id="skin" type="color" value="${state.player.skin}">
+  <label>Hair colour</label><input id="haircolor" type="color" value="${state.player.hair}">
+  <label>Outfit colour</label><input id="outfit" type="color" value="${state.player.outfit}"><button onclick="saveCharacter()">SAVE CHARACTER</button>`;
+ if(name==="map")html=`<h2>World Map</h2><p>Explore the connected regions.</p>
+  ${["Solara Coast","Veyra City","Greenhaven","Northreach","Aurelia Islands"].map(r=>`<button onclick="travel('${r}')">${r}</button>`).join("")}
+  <p>Day ${state.day} · Local time ${Math.floor(state.clock)}:00</p><button onclick="advanceDay()">ADVANCE ONE DAY</button><button onclick="setWeather()">CHANGE WEATHER</button>`;
+ if(name==="business")html=`<h2>Business Empire</h2><p>Money: ${money(state.player.money)}</p><h3>Purchase a business</h3>
+  ${Object.entries(catalogue).map(([k,b])=>`<button onclick="createBusiness('${k}')">${b.name} · ${money(b.price)}</button>`).join("")}<h3>Your businesses</h3>
+  ${state.businesses.length?state.businesses.map(b=>`<div class="stat"><b>${b.name}</b><br>Level ${b.level} · Stock ${b.stock}<br>Employees ${b.employees.length}<br>Revenue ${money(b.revenue)} · Expenses ${money(b.expenses)}<br>
+  <button onclick="operateBusiness('${b.id}')">SERVE CUSTOMER</button><button onclick="restockBusiness('${b.id}')">RESTOCK</button><button onclick="upgradeBusiness('${b.id}')">UPGRADE</button><button onclick="applyForJob('${b.id}','${state.player.name}')">APPLY FOR JOB</button></div>`).join(""):"<p>You do not own a business yet.</p>"}
+  <button onclick="simulateBusinessDay()">RUN BUSINESS DAY</button>`;
+ if(name==="jobs")html=`<h2>Employment Centre</h2><p>Applications and staff contracts.</p><h3>Applications</h3>
+  ${state.jobs.length?state.jobs.map(j=>`<div class="stat">${j.applicant} · ${j.status} · ${money(j.wage)}/hour ${j.status==="Pending"?`<button onclick="hireApplicant('${j.id}',${j.wage})">HIRE</button>`:""}</div>`).join(""):"<p>No applications yet.</p>"}
+  <h3>Employees</h3>${state.businesses.map(b=>`<p><b>${b.name}</b>: ${b.employees.map(e=>e.name+" ("+money(e.wage)+"/hr)").join(", ")||"No staff"}</p>`).join("")}
+  <button onclick="runPayroll()">PROCESS PAYROLL</button><p>Payroll is paid from your available cash balance.</p>`;
+ if(name==="property")html=`<h2>Property Market</h2>${propertyCatalogue.map(p=>`<div class="stat">${p.name} · ${money(p.price)}<button onclick='buyProperty(${JSON.stringify(p)})'>BUY</button></div>`).join("")}
+  <h3>Your properties</h3>${state.properties.map(p=>`<p>🏠 ${p.name}</p>`).join("")||"No properties owned."}`;
+ if(name==="vehicle")html=`<h2>Vehicle Dealership</h2>${vehicleCatalogue.map(v=>`<div class="stat">${v.name} · ${money(v.price)}<button onclick='buyVehicle(${JSON.stringify(v)})'>BUY</button>
+  ${state.vehicles.some(x=>x.name===v.name)?`<button onclick='useVehicle("${v.name}")'>USE</button>`:""}</div>`).join("")}<p>Vehicle movement uses a simplified prototype driving model.</p>`;
+ if(name==="inventory")html=`<h2>Inventory</h2>${Object.entries(state.inventory).map(([k,v])=>`<p>${k}: ${v}</p>`).join("")}<button onclick="gatherResources()">GATHER MATERIALS</button>`;
+ if(name==="arcade")html=`<h2>Arcade</h2><p>Play games and earn rewards.</p><button onclick="playMemoryGame()">MEMORY MATCH</button><p>Arcade victories: ${state.arcadeWins}</p>`;
+ if(name==="leaderboard"){const ranking=[{name:state.player.name,money:state.player.money},{name:"Maya",money:4200},{name:"Leo",money:3700},{name:"Amira",money:2900}].sort((a,b)=>b.money-a.money);
+  html=`<h2>Leaderboard</h2><p>Local demo ranking.</p>${ranking.map((r,i)=>`<p>${i+1}. ${r.name} — ${money(r.money)}</p>`).join("")}`}
+ if(name==="settings")html=`<h2>Settings</h2><button onclick="toggleCamera()">TOGGLE FIRST / THIRD PERSON</button><button onclick="save()">SAVE GAME</button><button onclick="resetGame()">RESET SAVE</button><p>Camera: ${state.settings.firstPerson?"First person":"Third person"}</p>`;
+ panel.innerHTML=html+"<br><button onclick='closePanel()'>CLOSE</button>";
+}
+window.openPanel=openPanel;window.closePanel=()=>panel.style.display="none";
+window.saveCharacter=()=>{
+ state.player.name=document.getElementById("charname").value||"Player";state.player.skin=document.getElementById("skin").value;
+ state.player.hair=document.getElementById("haircolor").value;state.player.outfit=document.getElementById("outfit").value;
+ skinMat.color.set(state.player.skin);hairMat.color.set(state.player.hair);outfitMat.color.set(state.player.outfit);save();notify("Character saved.");
+};
+window.travel=region=>{
+ state.region=region;const positions={"Solara Coast":[0,0],"Veyra City":[90,0],"Greenhaven":[-90,0],"Northreach":[0,90],"Aurelia Islands":[0,-90]};
+ const pos=positions[region];if(!pos)return;player.position.set(pos[0],0,pos[1]);state.player.x=pos[0];state.player.z=pos[1];save();notify("Travelled to "+region);
+};
+Object.assign(window,{createBusiness,operateBusiness,restockBusiness,upgradeBusiness,applyForJob,hireApplicant,runPayroll,simulateBusinessDay,advanceDay,buyProperty,buyVehicle,playMemoryGame,setWeather});
+window.gatherResources=()=>{state.inventory.wood+=Math.floor(Math.random()*3)+1;state.inventory.stone+=Math.floor(Math.random()*3)+1;save();notify("You gathered building materials.")};
+window.useVehicle=name=>{const v=state.vehicles.find(x=>x.name===name);if(v)spawnVehicle(v)};
+window.toggleCamera=()=>{state.settings.firstPerson=!state.settings.firstPerson;save();notify(state.settings.firstPerson?"First person":"Third person");openPanel("settings")};
+window.resetGame=()=>{if(confirm("Delete your local Pocket Worlds save?")){localStorage.removeItem(SAVE_KEY);location.reload()}};
+
+const clock=new THREE.Clock();
+function updatePlayer(dt){
+ const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),move=new THREE.Vector3();
+ if(keys.w)move.add(forward);if(keys.s)move.sub(forward);if(keys.d)move.add(right);if(keys.a)move.sub(right);if(move.lengthSq()>0)move.normalize();
+ if(driving&&vehicleMesh){
+  const v=state.vehicles.find(x=>x.name===state.selectedVehicle),max=v?.speed||18;
+  vehicleSpeed+=((keys.w?max:keys.s?-max:0)-vehicleSpeed)*dt*1.5;vehicleMesh.position.add(forward.clone().multiplyScalar(vehicleSpeed*dt));
+  vehicleMesh.rotation.y=yaw;player.position.copy(vehicleMesh.position);
+ }else{
+  const speed=keys.run?9:4.5,desired=move.clone().multiplyScalar(speed);velocity.x+=(desired.x-velocity.x)*Math.min(1,dt*10);velocity.z+=(desired.z-velocity.z)*Math.min(1,dt*10);
+  const nx=player.position.x+velocity.x*dt,nz=player.position.z+velocity.z*dt;
+  if(!collision(nx,player.position.z))player.position.x=nx;else velocity.x=0;
+  if(!collision(player.position.x,nz))player.position.z=nz;else velocity.z=0;
+ }
+ if(move.lengthSq()>0){body.rotation.y=Math.atan2(move.x,move.z);const swing=Math.sin(performance.now()*.012)*.35;armL.rotation.x=swing;armR.rotation.x=-swing;legL.rotation.x=-swing;legR.rotation.x=swing}
+ else{armL.rotation.x=0;armR.rotation.x=0;legL.rotation.x=0;legR.rotation.x=0}
+ if(state.settings.firstPerson){camera.position.set(player.position.x,player.position.y+2.05,player.position.z);camera.rotation.order="YXZ";camera.rotation.set(pitch,yaw,0)}
+ else{const offset=new THREE.Vector3(0,5,9).applyAxisAngle(new THREE.Vector3(0,1,0),yaw);camera.position.lerp(player.position.clone().add(offset),Math.min(1,dt*5));camera.lookAt(player.position.x,player.position.y+1.2,player.position.z)}
+ state.player.x=player.position.x;state.player.z=player.position.z;
+}
+function updateEnvironment(dt){
+ state.clock+=dt*.08;if(state.clock>=24){state.clock=0;state.day++}
+ const daylight=Math.max(0,Math.sin((state.clock/24)*Math.PI*2-Math.PI/2));sun.intensity=.25+daylight*2.8;
+ sun.position.set(Math.cos(state.clock/24*Math.PI*2)*50,30+daylight*50,20);
+ scene.background.set(state.clock<6||state.clock>19?"#182b48":"#8bc8e8");scene.fog.color.copy(scene.background);updateHUD();
+}
+const rainGeometry=new THREE.BufferGeometry(),rainCount=700,rainPositions=new Float32Array(rainCount*3);
+for(let i=0;i<rainCount;i++){rainPositions[i*3]=(Math.random()-.5)*70;rainPositions[i*3+1]=Math.random()*35;rainPositions[i*3+2]=(Math.random()-.5)*70}
+rainGeometry.setAttribute("position",new THREE.BufferAttribute(rainPositions,3));
+const rain=new THREE.Points(rainGeometry,new THREE.PointsMaterial({color:"#c9e4ff",size:.12,transparent:true,opacity:.65}));
+rain.visible=false;scene.add(rain);
+function updateWeather(dt){
+ rain.visible=state.weather==="Rain"||state.weather==="Storm";if(!rain.visible)return;
+ const p=rain.geometry.attributes.position;for(let i=0;i<rainCount;i++){p.array[i*3+1]-=dt*18;if(p.array[i*3+1]<0){p.array[i*3+1]=30;p.array[i*3]=player.position.x+(Math.random()-.5)*70;p.array[i*3+2]=player.position.z+(Math.random()-.5)*70}}
+ p.needsUpdate=true;
+}
+function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.05);if(panel.style.display!=="block")updatePlayer(dt);updateNPCs(dt);updateEnvironment(dt);updateWeather(dt);renderer.render(scene,camera)}
+animate();
+window.addEventListener("resize",()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+updateHUD();notify("Welcome to Pocket Worlds!");save();
+</script>
+</body>
+</html>
