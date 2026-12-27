@@ -11,7 +11,7 @@ python3 -m http.server 8000
 
 Then open <http://localhost:8000> in a WebGL-capable browser. Serve the page over HTTP rather than opening `index.html` as a `file://` URL, because browser module imports are restricted for local files.
 
-Use WASD or the arrow keys to move, click the game to look around with the mouse, press E near a building to interact, and hold Shift to run. On small screens, use the on-screen movement controls. Game progress is saved in the browser's local storage.
+Use WASD or the arrow keys to move, click the game to look around with the mouse, press E near a building to interact, and hold Shift to run. On phones and tablets, drag the scene to look around, hold the on-screen directional pad to move, and use the Run and Interact buttons. Open the menu with the top-right Menu button. Game progress is saved in the browser's local storage.
 
 ## Publish with GitHub Pages
 

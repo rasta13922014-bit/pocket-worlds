@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>POCKET WORLDS</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;overflow:hidden;background:#101820;color:white;font-family:Arial,sans-serif}
-canvas{display:block}
+canvas{display:block;touch-action:none}
 #hud{position:fixed;top:12px;left:12px;z-index:5;display:flex;gap:8px;flex-wrap:wrap;max-width:90%}
 .stat,.panel,.button{background:#101b27ef;border:1px solid #ffffff25;border-radius:12px;padding:10px;color:white}
 #menu{position:fixed;right:12px;top:12px;z-index:6;display:flex;flex-direction:column;gap:7px;width:155px}
@@ -21,9 +21,35 @@ button:hover{background:#42627e}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#101b27;padding:12px 18px;border-radius:10px;z-index:10;display:none}
 #help{position:fixed;bottom:12px;right:12px;background:#101b27cc;padding:9px;border-radius:9px;font-size:12px;z-index:5}
 #crosshair{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-size:20px;pointer-events:none}
-#mobile{position:fixed;bottom:75px;left:15px;z-index:7;display:none}
-#mobile button{width:55px;height:55px;font-size:18px}
-@media(max-width:700px){#menu{width:125px}#menu button{padding:8px;font-size:11px}#help{display:none}#mobile{display:block}}
+#menu-toggle{display:none}
+#mobile-controls{display:none}
+button{touch-action:none;user-select:none;-webkit-user-select:none}
+@media(max-width:900px),(pointer:coarse){
+ #hud{top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));gap:5px;max-width:calc(100% - 72px)}
+ .stat{padding:7px 9px;border-radius:9px;font-size:12px}
+ #menu-toggle{display:block;position:fixed;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));z-index:9;min-width:64px}
+ #menu{display:none;right:max(8px,env(safe-area-inset-right));top:54px;width:min(190px,calc(100vw - 24px));max-height:calc(100dvh - 76px);overflow:auto;padding:8px;background:#101b27ef;border:1px solid #ffffff25;border-radius:12px}
+ #menu.menu-open{display:flex}
+ #menu button{padding:11px;font-size:12px}
+ #help{display:none}
+ #panel{left:max(8px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));width:calc(100% - 16px);max-height:65dvh;padding:14px}
+ #panel button{min-height:42px}
+ #toast{bottom:calc(12px + env(safe-area-inset-bottom));max-width:calc(100% - 32px);text-align:center}
+ #mobile-controls{display:block}
+ #movement-pad{position:fixed;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);grid-template-areas:". up ." "left . right" ". down .";gap:3px;z-index:7}
+ #movement-pad button{width:56px;height:56px;padding:0;font-size:21px;background:#101b27d9}
+ #move-up{grid-area:up}#move-left{grid-area:left}#move-right{grid-area:right}#move-down{grid-area:down}
+ #mobile-actions{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:9px;z-index:7}
+ #mobile-actions button{min-width:76px;min-height:54px;padding:8px;background:#101b27d9}
+ #mobile-actions #interact-button{background:#a65535}
+ body.panel-open #mobile-controls{display:none}
+}
+@media(orientation:landscape) and (max-height:500px){
+ #hud{max-width:calc(100% - 160px)}
+ #movement-pad{transform:scale(.82);transform-origin:bottom left}
+ #mobile-actions{flex-direction:row;bottom:max(12px,env(safe-area-inset-bottom))}
+ #panel{max-height:75dvh;width:min(420px,calc(100% - 16px))}
+}
 </style>
 </head>
 <body>
@@ -44,13 +70,20 @@ button:hover{background:#42627e}
  <button onclick="openPanel('leaderboard')">LEADERBOARD</button>
  <button onclick="openPanel('settings')">SETTINGS</button>
 </div>
+<button id="menu-toggle" aria-expanded="false" aria-controls="menu" onclick="toggleMobileMenu()">MENU</button>
 <div id="panel" class="panel"></div><div id="toast"></div><div id="crosshair">+</div>
 <div id="help">WASD: Move · Mouse: Look · E: Interact · Shift: Run</div>
-<div id="mobile">
- <button onpointerdown="keys.w=true" onpointerup="keys.w=false">▲</button><br>
- <button onpointerdown="keys.a=true" onpointerup="keys.a=false">◀</button>
- <button onpointerdown="keys.s=true" onpointerup="keys.s=false">▼</button>
- <button onpointerdown="keys.d=true" onpointerup="keys.d=false">▶</button>
+<div id="mobile-controls" aria-label="Touch controls">
+ <div id="movement-pad" aria-label="Movement pad">
+  <button id="move-up" data-move="w" aria-label="Move forward">▲</button>
+  <button id="move-left" data-move="a" aria-label="Move left">◀</button>
+  <button id="move-right" data-move="d" aria-label="Move right">▶</button>
+  <button id="move-down" data-move="s" aria-label="Move backward">▼</button>
+ </div>
+ <div id="mobile-actions">
+  <button data-move="run" aria-label="Run while held">RUN</button>
+  <button id="interact-button" onclick="interact()">INTERACT</button>
+ </div>
 </div>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
@@ -162,10 +195,36 @@ const hairBack=new THREE.Mesh(new THREE.CapsuleGeometry(.16,.65,4,8),hairMat);ha
 const armL=box(body,-.63,1.35,0,.2,.8,.2,state.player.skin),armR=box(body,.63,1.35,0,.2,.8,.2,state.player.skin);
 const legL=box(body,-.23,.43,0,.27,.85,.3,"#29364a"),legR=box(body,.23,.43,0,.27,.85,.3,"#29364a");
 player.position.set(state.player.x,0,state.player.z);
-const keys={w:false,a:false,s:false,d:false};let velocity=new THREE.Vector3(),yaw=0,pitch=0,pointerLocked=false;
-renderer.domElement.addEventListener("click",()=>{if(innerWidth>700)renderer.domElement.requestPointerLock?.()});
+const keys={w:false,a:false,s:false,d:false};let velocity=new THREE.Vector3(),yaw=0,pitch=0,pointerLocked=false,touchLookId=null,lastTouchX=0,lastTouchY=0;
+const isTouchLayout=()=>window.matchMedia("(pointer: coarse)").matches||innerWidth<=700;
+renderer.domElement.addEventListener("click",()=>{if(!isTouchLayout())renderer.domElement.requestPointerLock?.()});
 document.addEventListener("pointerlockchange",()=>{pointerLocked=document.pointerLockElement===renderer.domElement});
 document.addEventListener("mousemove",e=>{if(!pointerLocked)return;yaw-=e.movementX*.002;pitch=Math.max(-.8,Math.min(.8,pitch-e.movementY*.002))});
+renderer.domElement.addEventListener("pointerdown",e=>{
+ if(e.pointerType!=="touch")return;
+ touchLookId=e.pointerId;lastTouchX=e.clientX;lastTouchY=e.clientY;
+ renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener("pointermove",e=>{
+ if(e.pointerId!==touchLookId)return;
+ yaw-=(e.clientX-lastTouchX)*.004;pitch=Math.max(-.8,Math.min(.8,pitch-(e.clientY-lastTouchY)*.004));
+ lastTouchX=e.clientX;lastTouchY=e.clientY;
+});
+function endTouchLook(e){if(e.pointerId===touchLookId)touchLookId=null}
+renderer.domElement.addEventListener("pointerup",endTouchLook);
+renderer.domElement.addEventListener("pointercancel",endTouchLook);
+document.querySelectorAll("[data-move]").forEach(button=>{
+ const key=button.dataset.move;
+ button.addEventListener("pointerdown",e=>{
+  e.preventDefault();keys[key]=true;button.setPointerCapture(e.pointerId);
+ });
+ const release=()=>{keys[key]=false};
+ button.addEventListener("pointerup",release);button.addEventListener("pointercancel",release);
+ button.addEventListener("lostpointercapture",release);
+});
+function releaseMovement(){for(const key of Object.keys(keys))keys[key]=false}
+window.addEventListener("blur",releaseMovement);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseMovement()});
 document.addEventListener("keydown",e=>{
  const k=e.key.toLowerCase();if(k==="w"||k==="arrowup")keys.w=true;if(k==="s"||k==="arrowdown")keys.s=true;
  if(k==="a"||k==="arrowleft")keys.a=true;if(k==="d"||k==="arrowright")keys.d=true;if(k==="shift")keys.run=true;if(k==="e")interact();
@@ -297,7 +356,12 @@ function interact(){
 }
 
 const panel=document.getElementById("panel");
+const menu=document.getElementById("menu"),menuToggle=document.getElementById("menu-toggle");
+window.toggleMobileMenu=()=>{
+ const isOpen=menu.classList.toggle("menu-open");menuToggle.setAttribute("aria-expanded",String(isOpen));
+};
 function openPanel(name){
+ document.body.classList.add("panel-open");menu.classList.remove("menu-open");menuToggle.setAttribute("aria-expanded","false");
  panel.style.display="block";let html="";
  if(name==="character")html=`<h2>Character Studio</h2><p>Customise your character.</p>
   <label>Character name</label><input id="charname" value="${state.player.name}">
@@ -327,7 +391,7 @@ function openPanel(name){
  if(name==="settings")html=`<h2>Settings</h2><button onclick="toggleCamera()">TOGGLE FIRST / THIRD PERSON</button><button onclick="save()">SAVE GAME</button><button onclick="resetGame()">RESET SAVE</button><p>Camera: ${state.settings.firstPerson?"First person":"Third person"}</p>`;
  panel.innerHTML=html+"<br><button onclick='closePanel()'>CLOSE</button>";
 }
-window.openPanel=openPanel;window.closePanel=()=>panel.style.display="none";
+window.openPanel=openPanel;window.closePanel=()=>{panel.style.display="none";document.body.classList.remove("panel-open")};
 window.saveCharacter=()=>{
  state.player.name=document.getElementById("charname").value||"Player";state.player.skin=document.getElementById("skin").value;
  state.player.hair=document.getElementById("haircolor").value;state.player.outfit=document.getElementById("outfit").value;
@@ -337,7 +401,7 @@ window.travel=region=>{
  state.region=region;const positions={"Solara Coast":[0,0],"Veyra City":[90,0],"Greenhaven":[-90,0],"Northreach":[0,90],"Aurelia Islands":[0,-90]};
  const pos=positions[region];if(!pos)return;player.position.set(pos[0],0,pos[1]);state.player.x=pos[0];state.player.z=pos[1];save();notify("Travelled to "+region);
 };
-Object.assign(window,{createBusiness,operateBusiness,restockBusiness,upgradeBusiness,applyForJob,hireApplicant,runPayroll,simulateBusinessDay,advanceDay,buyProperty,buyVehicle,playMemoryGame,setWeather});
+Object.assign(window,{createBusiness,operateBusiness,restockBusiness,upgradeBusiness,applyForJob,hireApplicant,runPayroll,simulateBusinessDay,advanceDay,buyProperty,buyVehicle,playMemoryGame,setWeather,interact});
 window.gatherResources=()=>{state.inventory.wood+=Math.floor(Math.random()*3)+1;state.inventory.stone+=Math.floor(Math.random()*3)+1;save();notify("You gathered building materials.")};
 window.useVehicle=name=>{const v=state.vehicles.find(x=>x.name===name);if(v)spawnVehicle(v)};
 window.toggleCamera=()=>{state.settings.firstPerson=!state.settings.firstPerson;save();notify(state.settings.firstPerson?"First person":"Third person");openPanel("settings")};
